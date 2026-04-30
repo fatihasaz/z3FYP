@@ -236,8 +236,8 @@ class CodeAnalyzer:
         return {
             'total_lines': len(lines),
             'code_lines': len([l for l in lines if l.strip() and not l.strip().startswith('#')]),
-            'function_count': sum(1 for _ in ast.walk(tree) if isinstance(_, ast.FunctionDef)),
-            'class_count': sum(1 for _ in ast.walk(tree) if isinstance(_, ast.ClassDef)),
+            'function_count': sum(1 for _ in ast.iter_child_nodes(tree) if isinstance(_, (ast.FunctionDef, ast.AsyncFunctionDef))),
+            'class_count': sum(1 for _ in ast.iter_child_nodes(tree) if isinstance(_, ast.ClassDef)),
             'complexity_estimate': self._estimate_complexity(tree)
         }
     

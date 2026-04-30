@@ -1,3 +1,5 @@
+'use client'
+
 import clsx from 'clsx'
 import StatusBadge from './StatusBadge'
 import type { Agent } from '@/lib/api'

@@ -3,6 +3,7 @@ Agent 5: Feedback Analyzer
 Analyzes Z3 execution results and generates improvement suggestions
 """
 
+import re
 from typing import Dict, List, Any
 from langchain_core.messages import HumanMessage, SystemMessage
 from utils.llm_config import get_llm
@@ -143,7 +144,6 @@ Analyze these results and suggest improvements for the next iteration."""
             response = self.llm.invoke([system_message, HumanMessage(content=prompt)])
             
             # Parse response
-            import re
             content = re.sub(r'```json\s*', '', response.content)
             content = re.sub(r'```\s*', '', content)
             

@@ -164,23 +164,27 @@ class Z3Executor:
     
     def _parse_verification_result(self, output: str) -> Optional[bool]:
         """Parse output to determine if verification passed"""
+        import re
         output_lower = output.lower()
-        
-        # Check for explicit verification results
-        if 'verified' in output_lower and 'not verified' not in output_lower:
-            return True
-        if 'violation' in output_lower or 'violated' in output_lower:
+
+        # Explicit human-readable markers take priority
+        if 'not verified' in output_lower or 'violation' in output_lower or 'violated' in output_lower:
             return False
-        if 'unsat' in output_lower and 'sat' not in output_lower.replace('unsat', ''):
-            return True  # UNSAT means property holds (no counterexample)
-        if 'sat' in output_lower and 'unsat' not in output_lower:
-            return False  # SAT means counterexample found
+        if 'verified' in output_lower:
+            return True
         if '✅' in output:
             return True
         if '❌' in output:
             return False
-        
-        return None  # Couldn't determine
+
+        # Z3 solver.check() prints exactly "sat", "unsat", or "unknown" as a word.
+        # Use word boundaries to avoid matching substrings like "satisfiable" or "assert".
+        if re.search(r'\bunsat\b', output_lower):
+            return True   # UNSAT means no counterexample — property holds
+        if re.search(r'\bsat\b', output_lower):
+            return False  # SAT means counterexample found
+
+        return None
     
     def _extract_counterexample(self, output: str) -> Optional[str]:
         """Extract counterexample from output if present"""
