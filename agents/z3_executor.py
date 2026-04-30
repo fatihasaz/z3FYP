@@ -78,83 +78,89 @@ class Z3Executor:
     def _execute_single(self, name: str, code: str) -> ExecutionResult:
         """Execute a single Z3 verification"""
         import time
+        import threading
         start_time = time.time()
-        
-        # Capture output
+
+        if not Z3_AVAILABLE:
+            return ExecutionResult(
+                success=False,
+                output="",
+                error="Z3 not installed. Run: pip install z3-solver",
+                verification_passed=None,
+                counterexample=None,
+                execution_time=0.0,
+            )
+
         stdout_capture = io.StringIO()
         stderr_capture = io.StringIO()
-        
-        try:
-            # Create execution namespace with z3 imported
-            exec_globals = {'__name__': '__main__'}
-            
-            # Check if Z3 is available
-            if not Z3_AVAILABLE:
-                return ExecutionResult(
-                    success=False,
-                    output="",
-                    error="Z3 not installed. Run: pip install z3-solver",
-                    verification_passed=None,
-                    counterexample=None,
-                    execution_time=time.time() - start_time
-                )
-            
-            # Add Z3 functions to execution namespace
-            exec_globals['Int'] = Int
-            exec_globals['Real'] = Real
-            exec_globals['Bool'] = Bool
-            exec_globals['Solver'] = Solver
-            exec_globals['And'] = And
-            exec_globals['Or'] = Or
-            exec_globals['Not'] = Not
-            exec_globals['Implies'] = Implies
-            exec_globals['If'] = If
-            exec_globals['sat'] = sat
-            exec_globals['unsat'] = unsat
-            exec_globals['unknown'] = unknown
-            exec_globals['ForAll'] = ForAll
-            exec_globals['Exists'] = Exists
-            exec_globals['IntVal'] = IntVal
-            exec_globals['RealVal'] = RealVal
-            exec_globals['BoolVal'] = BoolVal
-            exec_globals['ToReal'] = ToReal
-            exec_globals['ToInt'] = ToInt
-            exec_globals['simplify'] = simplify
-            
-            # Execute with output capture
-            with redirect_stdout(stdout_capture), redirect_stderr(stderr_capture):
-                exec(code, exec_globals)
-            
-            stdout_output = stdout_capture.getvalue()
-            stderr_output = stderr_capture.getvalue()
-            
-            # Parse results
-            verification_passed = self._parse_verification_result(stdout_output)
-            counterexample = self._extract_counterexample(stdout_output)
-            
-            execution_time = time.time() - start_time
-            
-            return ExecutionResult(
-                success=True,
-                output=stdout_output + stderr_output,
-                error=None,
-                verification_passed=verification_passed,
-                counterexample=counterexample,
-                execution_time=execution_time
-            )
-            
-        except Exception as e:
-            execution_time = time.time() - start_time
-            error_msg = f"{type(e).__name__}: {str(e)}\n{traceback.format_exc()}"
-            
+        result_holder: list = [None]
+
+        timeout_ms = self.timeout * 1000
+
+        def _solver_factory(*args, **kwargs):
+            s = Solver(*args, **kwargs)
+            s.set("timeout", timeout_ms)
+            return s
+
+        def _run():
+            try:
+                exec_globals = {
+                    '__name__': '__main__',
+                    'Int': Int, 'Real': Real, 'Bool': Bool,
+                    'Solver': _solver_factory,
+                    'And': And, 'Or': Or, 'Not': Not,
+                    'Implies': Implies, 'If': If,
+                    'sat': sat, 'unsat': unsat, 'unknown': unknown,
+                    'ForAll': ForAll, 'Exists': Exists,
+                    'IntVal': IntVal, 'RealVal': RealVal, 'BoolVal': BoolVal,
+                    'ToReal': ToReal, 'ToInt': ToInt, 'simplify': simplify,
+                }
+                with redirect_stdout(stdout_capture), redirect_stderr(stderr_capture):
+                    exec(code, exec_globals)
+                result_holder[0] = ('ok',)
+            except Exception as e:
+                result_holder[0] = ('error', e, traceback.format_exc())
+
+        thread = threading.Thread(target=_run, daemon=True)
+        thread.start()
+        thread.join(timeout=self.timeout)
+
+        execution_time = time.time() - start_time
+
+        if thread.is_alive():
             return ExecutionResult(
                 success=False,
                 output=stdout_capture.getvalue(),
-                error=error_msg,
+                error=f"Execution timed out after {self.timeout}s",
                 verification_passed=None,
                 counterexample=None,
-                execution_time=execution_time
+                execution_time=execution_time,
             )
+
+        if result_holder[0] and result_holder[0][0] == 'error':
+            _, exc, tb = result_holder[0]
+            return ExecutionResult(
+                success=False,
+                output=stdout_capture.getvalue(),
+                error=f"{type(exc).__name__}: {exc}\n{tb}",
+                verification_passed=None,
+                counterexample=None,
+                execution_time=execution_time,
+            )
+
+        stdout_output = stdout_capture.getvalue()
+        stderr_output = stderr_capture.getvalue()
+        verification_passed = self._parse_verification_result(stdout_output)
+        counterexample = self._extract_counterexample(stdout_output)
+
+        return ExecutionResult(
+            success=True,
+            output=stdout_output + stderr_output,
+            error=None,
+            verification_passed=verification_passed,
+            counterexample=counterexample,
+            execution_time=execution_time,
+        )
     
     def _parse_verification_result(self, output: str) -> Optional[bool]:
         """Parse output to determine if verification passed"""

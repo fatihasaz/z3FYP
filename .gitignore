@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 venv/
 output/
+frontend/.next/
+frontend/node_modules/
+*.env.local
