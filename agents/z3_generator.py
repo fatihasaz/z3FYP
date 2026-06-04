@@ -84,39 +84,51 @@ REQUIREMENTS:
 4. Print clear results (SAT/UNSAT, counterexamples)
 5. Handle both satisfiable (violation found) and unsatisfiable (property holds) cases
 6. Include meaningful comments
+7. MACHINE-READABLE VERDICT (MANDATORY): As the very last thing the program prints,
+   emit a single line beginning with __Z3_RESULT__ followed by compact JSON, e.g.
+   __Z3_RESULT__{"verdict": "verified", "counterexample": null}
+   - verdict is "verified" when the negated postcondition is UNSAT (property holds),
+     "violation" when it is SAT (a counterexample exists), or "unknown" otherwise.
+   - counterexample is a JSON object of the model's variable assignments when a
+     violation is found (e.g. {"x": -1, "y": 0}), otherwise null.
+   This line is the authoritative result; print it using json.dumps so it parses cleanly.
 
 CODE TEMPLATE:
 ```python
 from z3 import *
+import json
 
 def verify_function_name():
     \"\"\"Verify properties of function_name\"\"\"
-    
+
     # Create solver
     solver = Solver()
-    
+
     # Declare variables
     x = Int('x')
     y = Int('y')
     result = Int('result')
-    
+
     # Add preconditions (constraints on inputs)
     solver.add(x >= 0)  # Example
-    
+
     # Add function logic as constraints
     solver.add(result == x + y)  # Example
-    
+
     # Try to violate postcondition
     solver.add(Not(result >= x))  # Negate postcondition
-    
+
     # Check
     if solver.check() == sat:
         model = solver.model()
         print("❌ VIOLATION FOUND!")
-        print(f"Counterexample: x={model[x]}, y={model[y]}")
+        counterexample = {"x": str(model[x]), "y": str(model[y])}
+        print(f"Counterexample: {counterexample}")
+        print("__Z3_RESULT__" + json.dumps({"verdict": "violation", "counterexample": counterexample}))
         return False
     else:
         print("✅ VERIFIED: Property holds for all valid inputs")
+        print("__Z3_RESULT__" + json.dumps({"verdict": "verified", "counterexample": None}))
         return True
 
 if __name__ == "__main__":
@@ -157,6 +169,14 @@ For class verification:
 3. Verify class invariants hold after each operation
 4. Check preconditions and postconditions for methods
 
+MACHINE-READABLE VERDICT (MANDATORY): As the very last thing the program prints, emit a
+single line beginning with __Z3_RESULT__ followed by compact JSON, e.g.
+__Z3_RESULT__{"verdict": "verified", "counterexample": null}
+- verdict is "verified" when the negated property is UNSAT (invariants hold), "violation"
+  when it is SAT (a counterexample exists), or "unknown" otherwise.
+- counterexample is a JSON object of the model's variable assignments when a violation is
+  found, otherwise null. Build it with `import json` and print with json.dumps so it parses.
+
 Generate complete, executable Python code.""")
 
         prompt = f"""
@@ -191,6 +211,14 @@ Safety properties to verify:
 3. No integer overflow
 4. No null pointer dereference
 5. Type safety
+
+MACHINE-READABLE VERDICT (MANDATORY): As the very last thing the program prints, emit a
+single line beginning with __Z3_RESULT__ followed by compact JSON, e.g.
+__Z3_RESULT__{"verdict": "verified", "counterexample": null}
+- verdict is "verified" when every safety property holds (negations UNSAT), "violation"
+  when any property can be violated (SAT), or "unknown" otherwise.
+- counterexample is a JSON object describing the first violating assignment when found,
+  otherwise null. Build it with `import json` and print with json.dumps so it parses.
 
 Generate a comprehensive safety verification that checks all identified properties.""")
 
@@ -228,6 +256,7 @@ Generate Z3 code that verifies all these safety properties."""
         name = spec.get('function_name') or spec.get('class_name') or 'unknown'
         
         return f'''from z3 import *
+import json
 
 def verify_{name}():
     """
@@ -235,19 +264,21 @@ def verify_{name}():
     LLM generation failed: {error}
     """
     print("⚠️ Using fallback verification")
-    
+
     solver = Solver()
-    
+
     # Basic verification - check for contradictions
     x = Int('x')
     solver.add(x >= 0)
     solver.add(x < 0)  # Should be UNSAT (contradiction)
-    
+
     if solver.check() == unsat:
         print("✅ Basic solver working correctly")
+        print("__Z3_RESULT__" + json.dumps({{"verdict": "unknown", "counterexample": None}}))
         return True
     else:
         print("❌ Unexpected result")
+        print("__Z3_RESULT__" + json.dumps({{"verdict": "unknown", "counterexample": None}}))
         return False
 
 if __name__ == "__main__":
@@ -257,6 +288,7 @@ if __name__ == "__main__":
     def _generate_safety_fallback(self, props: List[Dict], error: str) -> str:
         """Generate fallback safety verification"""
         return f'''from z3 import *
+import json
 
 def verify_safety():
     """
@@ -264,10 +296,10 @@ def verify_safety():
     Note: Fallback due to error: {error}
     """
     print("🔒 Running safety verification...")
-    
+
     solver = Solver()
     all_verified = True
-    
+
     # Division by zero check
     print("\\n1. Checking division by zero...")
     solver.push()
@@ -277,13 +309,14 @@ def verify_safety():
     # In real verification, we'd add program constraints here
     solver.pop()
     print("   ⚠️ Manual review needed")
-    
+
     # Bounds check
     print("\\n2. Checking bounds...")
     print("   ⚠️ Manual review needed")
-    
+
     print("\\n" + "="*50)
     print("Safety verification complete (fallback mode)")
+    print("__Z3_RESULT__" + json.dumps({{"verdict": "unknown", "counterexample": None}}))
     return all_verified
 
 if __name__ == "__main__":

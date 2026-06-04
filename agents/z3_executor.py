@@ -150,8 +150,17 @@ class Z3Executor:
 
         stdout_output = stdout_capture.getvalue()
         stderr_output = stderr_capture.getvalue()
-        verification_passed = self._parse_verification_result(stdout_output)
-        counterexample = self._extract_counterexample(stdout_output)
+
+        # Prefer the authoritative machine-readable sentinel emitted by the generated
+        # code. Only fall back to the legacy stdout heuristics when no sentinel exists
+        # (e.g. older generations), so printed prose can never silently flip a verdict.
+        sentinel = self._parse_sentinel(stdout_output)
+        if sentinel is not None:
+            verification_passed = sentinel["verification_passed"]
+            counterexample = sentinel["counterexample"]
+        else:
+            verification_passed = self._parse_verification_result(stdout_output)
+            counterexample = self._extract_counterexample(stdout_output)
 
         return ExecutionResult(
             success=True,
@@ -162,6 +171,54 @@ class Z3Executor:
             execution_time=execution_time,
         )
     
+    _SENTINEL_PREFIX = "__Z3_RESULT__"
+
+    def _parse_sentinel(self, output: str) -> Optional[dict]:
+        """
+        Read the authoritative machine-readable verdict emitted by generated code.
+
+        Generated programs print a final line of the form:
+            __Z3_RESULT__{"verdict": "verified|violation|unknown", "counterexample": <obj|null>}
+
+        We scan for the LAST such line (the program's final word) and json.loads it.
+        Returns a dict {"verification_passed": Optional[bool], "counterexample": Optional[str]}
+        or None when no parseable sentinel is present (so callers fall back to heuristics).
+        """
+        import json
+
+        sentinel_line = None
+        for line in output.splitlines():
+            stripped = line.strip()
+            if stripped.startswith(self._SENTINEL_PREFIX):
+                sentinel_line = stripped
+
+        if sentinel_line is None:
+            return None
+
+        payload = sentinel_line[len(self._SENTINEL_PREFIX):].strip()
+        try:
+            data = json.loads(payload)
+        except (ValueError, TypeError):
+            return None
+
+        verdict = str(data.get("verdict", "")).lower()
+        if verdict == "verified":
+            verification_passed: Optional[bool] = True
+        elif verdict == "violation":
+            verification_passed = False
+        else:
+            verification_passed = None
+
+        ce = data.get("counterexample")
+        if ce is None:
+            counterexample: Optional[str] = None
+        elif isinstance(ce, str):
+            counterexample = ce
+        else:
+            counterexample = json.dumps(ce)
+
+        return {"verification_passed": verification_passed, "counterexample": counterexample}
+
     def _parse_verification_result(self, output: str) -> Optional[bool]:
         """Parse output to determine if verification passed"""
         import re

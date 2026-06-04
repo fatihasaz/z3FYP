@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   listAgents, uploadTargetFile, uploadTargetText, startRun,
   getResults, getReport, getFix, getRun, type Agent,
@@ -160,21 +160,46 @@ export default function SolverPage() {
 
   const { events, status, clear } = useSSE(runId)
 
+  // Fetch agent metadata (name / order / description) ONCE. We deliberately do NOT
+  // poll this during a run: the /api/agents table is a global singleton that any
+  // concurrent run overwrites, so live per-run status must come from the SSE stream
+  // (see statusByOrder below), not from this shared table.
   useEffect(() => {
     listAgents()
       .then(r => { setAgents(r.agents); setBackendDown(false) })
       .catch(() => setBackendDown(true))
   }, [])
 
-  // Poll agents + run status while running — fallback if SSE misses run_complete
+  // Derive each agent's status for THIS run from its own SSE events, so concurrent
+  // runs can't clobber each other's badges. Replaying events in order means the last
+  // event per agent wins (start → running, complete → complete, error → halted).
+  const statusByOrder = useMemo(() => {
+    const map: Record<number, Agent['status']> = {}
+    for (const e of events) {
+      const order = e.data?.agent
+      if (typeof order !== 'number') continue
+      if (e.type === 'agent_start') map[order] = 'running'
+      else if (e.type === 'agent_complete') map[order] = 'complete'
+      else if (e.type === 'agent_error') map[order] = 'halted'
+    }
+    return map
+  }, [events])
+
+  // Agents rendered in the sidebar: metadata from the one-time fetch, status from
+  // the per-run SSE derivation (falling back to idle before/without a run).
+  const displayAgents = useMemo(
+    () => agents.map(a => ({ ...a, status: statusByOrder[a.agent_order] ?? 'idle' })),
+    [agents, statusByOrder],
+  )
+
+  // Poll run status while running — fallback if SSE misses run_complete.
+  // (Agent badges are driven by SSE, so we no longer poll the global agents table.)
   useEffect(() => {
     if (step !== 'running' || !runId) return
     const id = setInterval(() => {
-      listAgents().then(r => setAgents(r.agents)).catch(console.error)
       getRun(runId).then(run => {
         if (run.status === 'complete' || run.status === 'failed') {
           setStep('done')
-          listAgents().then(r => setAgents(r.agents)).catch(console.error)
           setLoadingResults(true)
           getResults(runId)
             .then(r => {
@@ -194,7 +219,6 @@ export default function SolverPage() {
     const last = events[events.length - 1]
     if (last?.type === 'run_complete' || last?.type === 'error') {
       setStep('done')
-      listAgents().then(r => setAgents(r.agents)).catch(console.error)
 
       // Auto-fetch results
       if (runId) {
@@ -262,7 +286,6 @@ export default function SolverPage() {
     setTargetName('')
     setResults(null)
     clear()
-    listAgents().then(r => setAgents(r.agents)).catch(console.error)
   }
 
   const handleDownloadFix = async () => {
@@ -333,7 +356,7 @@ export default function SolverPage() {
         )}
 
         <div className="flex-1 overflow-y-auto">
-          {agents.map(a => (
+          {displayAgents.map(a => (
             <AgentListItem
               key={a.id}
               agent={a}

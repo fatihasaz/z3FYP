@@ -9,17 +9,37 @@ touched directly from the worker thread.
 """
 
 import asyncio
+from collections import OrderedDict
 from typing import Any, Callable, Dict, List, Optional
 
-# run_id -> ordered list of events (never modified, only appended)
-_run_events: Dict[str, List[Dict[str, Any]]] = {}
+# Cap how many runs we retain in memory. Without this the dicts grow forever:
+# every run leaks its event list + signal and is never evicted, so a long-lived
+# single-worker process slowly exhausts memory. When the cap is exceeded we drop
+# the oldest run(s) (insertion order). NOTE: this is per-process state — scaling
+# to multiple workers requires an external store (e.g. Redis); out of scope here.
+MAX_RETAINED_RUNS = 100
+
+# run_id -> ordered list of events (never modified, only appended).
+# OrderedDict preserves insertion order so we can evict the oldest run cheaply.
+_run_events: "OrderedDict[str, List[Dict[str, Any]]]" = OrderedDict()
 
 # run_id -> asyncio.Event that fires whenever a new event is appended
 _run_signals: Dict[str, asyncio.Event] = {}
 
 
+def cleanup(run_id: str) -> None:
+    """Drop all retained state for a run (events + signal)."""
+    _run_events.pop(run_id, None)
+    _run_signals.pop(run_id, None)
+
+
 def init_run(run_id: str) -> None:
     """Called once when a run is created."""
+    # Evict the oldest run(s) once we exceed the retention cap.
+    while len(_run_events) >= MAX_RETAINED_RUNS:
+        oldest_run_id, _ = _run_events.popitem(last=False)
+        _run_signals.pop(oldest_run_id, None)
+
     _run_events[run_id] = []
     _run_signals[run_id] = asyncio.Event()
 
