@@ -1,9 +1,10 @@
 'use client'
 
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import clsx from 'clsx'
-import { LayoutDashboard, Cpu, Lightbulb, Settings, ShieldAlert } from 'lucide-react'
+import { LayoutDashboard, Cpu, Lightbulb, Settings, ShieldAlert, LogOut } from 'lucide-react'
+import { createClient } from '@/lib/supabase'
 
 const NAV = [
   { label: 'Dashboard', href: '/',        icon: LayoutDashboard },
@@ -14,7 +15,15 @@ const NAV = [
 ]
 
 export default function Sidebar() {
-  const path = usePathname()
+  const path   = usePathname()
+  const router = useRouter()
+
+  const handleLogout = async () => {
+    const supabase = createClient()
+    await supabase.auth.signOut()
+    router.push('/login')
+    router.refresh()
+  }
 
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-border-subtle bg-bg-primary">
@@ -49,9 +58,16 @@ export default function Sidebar() {
         })}
       </nav>
 
-      {/* CTA */}
-      <div className="p-4 border-t border-border-subtle">
+      {/* Footer */}
+      <div className="p-4 border-t border-border-subtle space-y-3">
         <p className="font-mono text-2xs text-text-muted uppercase tracking-widest">v1.0.0-ALPHA</p>
+        <button
+          onClick={handleLogout}
+          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs text-text-muted hover:text-severity-critical hover:bg-severity-critical/10 transition-colors"
+        >
+          <LogOut size={14} />
+          Sign out
+        </button>
       </div>
     </aside>
   )

@@ -7,12 +7,14 @@ PATCH /api/config/compliance/{id} — Toggle a standard on/off
 """
 
 import asyncio
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import Optional
+from api.auth import require_auth
 import utils.supabase_client as db
 
-router = APIRouter(prefix="/api/config", tags=["config"])
+router = APIRouter(prefix="/api/config", tags=["config"],
+                   dependencies=[Depends(require_auth)])
 
 
 # ── System Config ──────────────────────────────────────────────────────────────
@@ -26,6 +28,7 @@ class ConfigPatch(BaseModel):
 
 
 @router.get("/", summary="Get system config")
+@router.get("", include_in_schema=False)
 async def get_config():
     client = db._get_client()
     if not client:
@@ -40,6 +43,7 @@ async def get_config():
 
 
 @router.patch("/", summary="Update system config")
+@router.patch("", include_in_schema=False)
 async def patch_config(body: ConfigPatch):
     client = db._get_client()
     if not client:

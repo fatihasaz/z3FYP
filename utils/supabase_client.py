@@ -12,34 +12,29 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-_client = None
-_client_lock = threading.Lock()
+_thread_local = threading.local()
 
 
 def _get_client():
-    """Lazy singleton Supabase client using the service role key."""
-    global _client
-    if _client is not None:
-        return _client
+    """Thread-local Supabase client — each thread gets its own httpx transport to avoid EAGAIN on Python 3.14."""
+    if getattr(_thread_local, "client", None) is not None:
+        return _thread_local.client
 
-    with _client_lock:
-        if _client is not None:
-            return _client
-        try:
-            from supabase import create_client
-            url = os.getenv("SUPABASE_URL")
-            key = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+    try:
+        from supabase import create_client
+        url = os.getenv("SUPABASE_URL")
+        key = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
 
-            if not url or not key:
-                print("⚠️  Supabase: SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not set — DB persistence disabled.",
-                      file=sys.stderr)
-                return None
-
-            _client = create_client(url, key)
-            return _client
-        except Exception as e:
-            print(f"⚠️  Supabase: client init failed — {e}", file=sys.stderr)
+        if not url or not key:
+            print("⚠️  Supabase: SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not set — DB persistence disabled.",
+                  file=sys.stderr)
             return None
+
+        _thread_local.client = create_client(url, key)
+        return _thread_local.client
+    except Exception as e:
+        print(f"⚠️  Supabase: client init failed — {e}", file=sys.stderr)
+        return None
 
 
 def _safe(fn_name: str, fn):
@@ -313,4 +308,5 @@ def reset_all_agents() -> None:
           lambda: db.table("agents")
                     .update({"status": "idle",
                              "updated_at": datetime.now(timezone.utc).isoformat()})
+                    .gte("agent_order", 1)
                     .execute())

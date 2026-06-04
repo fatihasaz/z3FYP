@@ -336,12 +336,20 @@ export default function Dashboard() {
   const [runs,    setRuns]    = useState<Run[]>([])
   const [agents,  setAgents]  = useState<Agent[]>([])
   const [loading, setLoading] = useState(true)
+  const [apiError, setApiError] = useState<string | null>(null)
   const [drawer,  setDrawer]  = useState<CardType | null>(null)
 
   useEffect(() => {
     Promise.all([listRuns(), listAgents()])
       .then(([r, a]) => { setRuns(r.runs); setAgents(a.agents) })
-      .catch(console.error)
+      .catch(err => {
+        const msg: string = err?.message ?? String(err)
+        setApiError(
+          msg.includes('500') || msg.includes('ECONNREFUSED')
+            ? 'Cannot reach the backend. Start the FastAPI server: uvicorn api.server:app --reload --port 8000'
+            : msg,
+        )
+      })
       .finally(() => setLoading(false))
   }, [])
 
@@ -368,6 +376,17 @@ export default function Dashboard() {
             Formal verification overview — Z3 + Groq multi-agent system
           </p>
         </div>
+
+        {/* Backend offline banner */}
+        {apiError && (
+          <div className="flex items-start gap-3 rounded border border-status-analyzing/40 bg-status-analyzing/10 px-4 py-3">
+            <AlertTriangle size={16} className="text-status-analyzing shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-semibold text-status-analyzing">Backend Unreachable</p>
+              <p className="text-xs text-text-muted mt-0.5 font-mono">{apiError}</p>
+            </div>
+          </div>
+        )}
 
         {/* Stat cards */}
         <div className="grid grid-cols-4 gap-4">

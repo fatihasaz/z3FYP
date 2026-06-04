@@ -11,6 +11,15 @@ import TerminalPanel from '@/components/ui/TerminalPanel'
 import { Upload, Play, RotateCcw, ChevronDown, ChevronUp, AlertTriangle, CheckCircle2, XCircle, Download } from 'lucide-react'
 import clsx from 'clsx'
 
+const MAX_FILE_SIZE_MB = 50
+const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
 type Step = 'upload' | 'running' | 'done'
 
 // ── Result types ───────────────────────────────────────────────
@@ -128,6 +137,7 @@ function FixCard({ issue }: { issue: { priority: number; type: string; descripti
 export default function SolverPage() {
   const [agents,     setAgents]     = useState<Agent[]>([])
   const [activeAgent, setActiveAgent] = useState<number>(1)
+  const [backendDown, setBackendDown] = useState(false)
 
   const [step,       setStep]       = useState<Step>('upload')
   const [file,       setFile]       = useState<File | null>(null)
@@ -143,13 +153,17 @@ export default function SolverPage() {
   const [downloading,    setDownloading]    = useState(false)
   const [downloadingFix, setDownloadingFix] = useState(false)
   const [fixError,       setFixError]       = useState<string | null>(null)
+  const [isUploading,    setIsUploading]    = useState(false)
+  const [uploadProgress, setUploadProgress] = useState(0)
 
   const resultsRef = useRef<HTMLDivElement>(null)
 
   const { events, status, clear } = useSSE(runId)
 
   useEffect(() => {
-    listAgents().then(r => setAgents(r.agents)).catch(console.error)
+    listAgents()
+      .then(r => { setAgents(r.agents); setBackendDown(false) })
+      .catch(() => setBackendDown(true))
   }, [])
 
   // Poll agents + run status while running — fallback if SSE misses run_complete
@@ -205,11 +219,23 @@ export default function SolverPage() {
   const handleStart = async () => {
     setError(null)
     setResults(null)
+
+    if (codeMode === 'file' && file && file.size > MAX_FILE_SIZE_BYTES) {
+      setError(`File is too large (${formatBytes(file.size)}). Maximum allowed size is ${MAX_FILE_SIZE_MB} MB.`)
+      return
+    }
+
     try {
       let targetId: string
       if (codeMode === 'file' && file) {
-        const res = await uploadTargetFile(file)
-        targetId = res.target_id
+        setIsUploading(true)
+        setUploadProgress(0)
+        try {
+          const res = await uploadTargetFile(file, (pct) => setUploadProgress(pct))
+          targetId = res.target_id
+        } finally {
+          setIsUploading(false)
+        }
       } else {
         if (!targetName.trim() || !code.trim()) {
           setError('Name and code are required.')
@@ -295,6 +321,17 @@ export default function SolverPage() {
         <div className="px-4 py-3 border-b border-border-subtle">
           <p className="section-label">AI Agents</p>
         </div>
+
+        {backendDown && (
+          <div className="mx-3 mt-3 rounded border border-status-analyzing/40 bg-status-analyzing/10 px-3 py-2">
+            <p className="text-2xs font-bold text-status-analyzing uppercase tracking-widest">Backend Offline</p>
+            <p className="text-2xs text-text-muted mt-1 leading-relaxed">
+              Start FastAPI:<br />
+              <span className="font-mono">uvicorn api.server:app<br />--reload --port 8000</span>
+            </p>
+          </div>
+        )}
+
         <div className="flex-1 overflow-y-auto">
           {agents.map(a => (
             <AgentListItem
@@ -334,6 +371,7 @@ export default function SolverPage() {
             </div>
 
             {codeMode === 'file' ? (
+              <>
               <label
                 className={clsx(
                   'flex flex-col items-center justify-center h-40 rounded border-2 border-dashed',
@@ -369,8 +407,36 @@ export default function SolverPage() {
                 <p className="mt-2 text-sm text-text-secondary">
                   {dragging ? 'Drop to upload' : file ? file.name : 'Drop a .py file or click to browse'}
                 </p>
-                {file && <p className="text-xs text-text-muted mt-1">{(file.size / 1024).toFixed(1)} KB</p>}
+                {file && (
+                  <p className={clsx(
+                    'text-xs mt-1',
+                    file.size > MAX_FILE_SIZE_BYTES ? 'text-severity-critical' :
+                    file.size > 5 * 1024 * 1024    ? 'text-status-analyzing' :
+                                                     'text-text-muted',
+                  )}>
+                    {formatBytes(file.size)}
+                    {file.size > MAX_FILE_SIZE_BYTES && ` — exceeds ${MAX_FILE_SIZE_MB} MB limit`}
+                    {file.size > 5 * 1024 * 1024 && file.size <= MAX_FILE_SIZE_BYTES && ' — large file'}
+                  </p>
+                )}
               </label>
+
+              {/* Upload progress bar */}
+              {isUploading && (
+                <div className="space-y-1 mt-1">
+                  <div className="flex items-center justify-between text-xs text-text-muted">
+                    <span>Uploading…</span>
+                    <span>{uploadProgress}%</span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-bg-elevated overflow-hidden">
+                    <div
+                      className="h-full bg-accent-cyan rounded-full transition-all duration-150"
+                      style={{ width: `${uploadProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+              </>
             ) : (
               <div className="space-y-3">
                 <input
@@ -416,10 +482,16 @@ export default function SolverPage() {
 
             <button
               onClick={handleStart}
-              disabled={codeMode === 'file' ? !file : !code.trim()}
+              disabled={
+                backendDown ||
+                isUploading ||
+                (codeMode === 'file' ? !file || file.size > MAX_FILE_SIZE_BYTES : !code.trim())
+              }
               className="btn-primary w-full h-12 disabled:opacity-40 disabled:cursor-not-allowed"
+              title={backendDown ? 'Backend is offline — start the FastAPI server first' : undefined}
             >
-              <Play size={16} /> INITIATE ANALYSIS
+              <Play size={16} />
+              {backendDown ? 'BACKEND OFFLINE' : isUploading ? `UPLOADING… ${uploadProgress}%` : 'INITIATE ANALYSIS'}
             </button>
 
           </div>

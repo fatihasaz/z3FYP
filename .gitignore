@@ -1,8 +1,31 @@
+# secrets
 .env
+*.env.local
+
+# Python
 __pycache__/
 *.pyc
+*.pyo
 venv/
+.venv/
+
+# output artefacts
 output/
+
+# Next.js
 frontend/.next/
 frontend/node_modules/
-*.env.local
+frontend/tsconfig.tsbuildinfo
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# editor / tooling
+.claude/
+frontend/.claude/
+.mcp.json
+
+# internal planning docs
+draftUIplan.md
+"design files/"

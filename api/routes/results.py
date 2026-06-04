@@ -7,10 +7,12 @@ GET /api/runs/{run_id}/fix      — LLM-generated fixed source code
 import asyncio
 import json
 import re
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 import utils.supabase_client as db
+from api.auth import require_auth
 
-router = APIRouter(prefix="/api/runs", tags=["results"])
+router = APIRouter(prefix="/api/runs", tags=["results"],
+                   dependencies=[Depends(require_auth)])
 
 
 @router.get("/{run_id}/results", summary="Full pipeline results for a run")
@@ -30,39 +32,40 @@ async def get_results(run_id: str):
             lambda: client.table("verification_runs").select("*").eq("id", run_id).execute()
         )
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Invalid run ID: {e}")
+        raise HTTPException(status_code=503, detail=f"Database temporarily unavailable: {e}")
     if not run_rows.data:
         raise HTTPException(status_code=404, detail="Run not found")
 
     run = run_rows.data[0]
 
-    # Fetch all sub-tables concurrently
-    analysis_rows, spec_rows, z3_rows, exec_rows, feedback_rows = await asyncio.gather(
-        asyncio.to_thread(
+    # Fetch sub-tables sequentially to avoid concurrent httpx transport contention on Python 3.14
+    try:
+        analysis_rows = await asyncio.to_thread(
             lambda: client.table("code_analyses").select("*").eq("run_id", run_id).execute()
-        ),
-        asyncio.to_thread(
+        )
+        spec_rows = await asyncio.to_thread(
             lambda: client.table("specifications")
             .select("*").eq("run_id", run_id).order("iteration", desc=True).limit(1).execute()
-        ),
-        asyncio.to_thread(
+        )
+        z3_rows = await asyncio.to_thread(
             lambda: client.table("z3_verifications")
             .select("id, iteration, verification_name, line_count, file_path, created_at")
             .eq("run_id", run_id).order("iteration").execute()
-        ),
-        asyncio.to_thread(
+        )
+        exec_rows = await asyncio.to_thread(
             lambda: client.table("execution_results")
             .select(
                 "id, verification_name, success, verification_passed, "
                 "result_type, output, error_message, counterexample, execution_time_ms, created_at"
             )
             .eq("run_id", run_id).execute()
-        ),
-        asyncio.to_thread(
+        )
+        feedback_rows = await asyncio.to_thread(
             lambda: client.table("feedback_analyses")
             .select("*").eq("run_id", run_id).order("iteration", desc=True).limit(1).execute()
-        ),
-    )
+        )
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Database temporarily unavailable: {e}")
 
     return {
         "run": run,
@@ -87,7 +90,7 @@ async def get_report(run_id: str):
             .select("*").eq("run_id", run_id).order("created_at", desc=True).limit(1).execute()
         )
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Invalid run ID: {e}")
+        raise HTTPException(status_code=503, detail=f"Database temporarily unavailable: {e}")
     if not rows.data:
         raise HTTPException(status_code=404, detail="Report not found — run may still be in progress")
 
@@ -111,26 +114,25 @@ async def get_fix(run_id: str):
             lambda: client.table("verification_runs").select("*").eq("id", run_id).execute()
         )
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Invalid run ID: {e}")
+        raise HTTPException(status_code=503, detail=f"Database temporarily unavailable: {e}")
     if not run_rows.data:
         raise HTTPException(status_code=404, detail="Run not found")
     run = run_rows.data[0]
 
-    target_rows, exec_rows, feedback_rows = await asyncio.gather(
-        asyncio.to_thread(
-            lambda: client.table("targets")
-            .select("name, filename, source_code").eq("id", run["target_id"]).execute()
-        ),
-        asyncio.to_thread(
-            lambda: client.table("execution_results")
-            .select("verification_name, result_type, error_message, counterexample, output")
-            .eq("run_id", run_id).execute()
-        ),
-        asyncio.to_thread(
-            lambda: client.table("feedback_analyses")
-            .select("improvement_suggestions, priority_issues")
-            .eq("run_id", run_id).order("iteration", desc=True).limit(1).execute()
-        ),
+    # Sequential to avoid concurrent httpx transport contention on Python 3.14
+    target_rows = await asyncio.to_thread(
+        lambda: client.table("targets")
+        .select("name, filename, source_code").eq("id", run["target_id"]).execute()
+    )
+    exec_rows = await asyncio.to_thread(
+        lambda: client.table("execution_results")
+        .select("verification_name, result_type, error_message, counterexample, output")
+        .eq("run_id", run_id).execute()
+    )
+    feedback_rows = await asyncio.to_thread(
+        lambda: client.table("feedback_analyses")
+        .select("improvement_suggestions, priority_issues")
+        .eq("run_id", run_id).order("iteration", desc=True).limit(1).execute()
     )
 
     if not target_rows.data:

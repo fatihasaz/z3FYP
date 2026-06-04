@@ -4,13 +4,16 @@ GET  /api/agents/{order}  — Single agent by order (1-7)
 """
 
 import asyncio
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 import utils.supabase_client as db
+from api.auth import require_auth
 
-router = APIRouter(prefix="/api/agents", tags=["agents"])
+router = APIRouter(prefix="/api/agents", tags=["agents"],
+                   dependencies=[Depends(require_auth)])
 
 
 @router.get("/", summary="List all agents and their current status")
+@router.get("", include_in_schema=False)
 async def list_agents():
     client = db._get_client()
     if not client:

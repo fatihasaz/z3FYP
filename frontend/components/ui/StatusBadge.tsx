@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 
-type Status = 'running' | 'analyzing' | 'complete' | 'halted' | 'idle' | 'syncing' | 'offline' | 'active'
+type Status = 'running' | 'analyzing' | 'complete' | 'halted' | 'idle' | 'syncing' | 'offline' | 'active' | 'pending' | 'failed'
 
 const BADGE: Record<Status, { bg: string; text: string; label: string; dot?: boolean }> = {
   running:   { bg: 'bg-status-running/15',   text: 'text-status-running',   label: 'RUNNING',   dot: true },
@@ -11,6 +11,8 @@ const BADGE: Record<Status, { bg: string; text: string; label: string; dot?: boo
   syncing:   { bg: 'bg-status-syncing/15',   text: 'text-status-syncing',   label: 'SYNCING' },
   offline:   { bg: 'bg-status-offline/15',   text: 'text-status-offline',   label: 'OFFLINE' },
   active:    { bg: 'bg-status-running/15',   text: 'text-status-running',   label: 'ACTIVE' },
+  pending:   { bg: 'bg-text-muted/15',       text: 'text-text-muted',       label: 'PENDING',   dot: true },
+  failed:    { bg: 'bg-status-halted/15',    text: 'text-status-halted',    label: 'FAILED' },
 }
 
 export default function StatusBadge({ status }: { status: Status }) {

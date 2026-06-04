@@ -14,6 +14,7 @@ from agents.code_analyzer import CodeAnalyzer
 from agents.spec_extractor import SpecificationExtractor
 from agents.z3_generator import Z3Generator
 from agents.z3_executor import Z3Executor
+from agents.bug_proof_generator import BugProofGenerator
 from agents.feedback_analyzer import FeedbackAnalyzer
 from agents.report_generator import ReportGenerator
 from utils.file_utils import read_code, write_file, ensure_directory
@@ -44,17 +45,19 @@ class FormalVerificationOrchestrator:
         self._run_id: Optional[str] = None
         self._target_id: Optional[str] = None
 
-        self.code_analyzer    = CodeAnalyzer()
-        self.spec_extractor   = SpecificationExtractor()
-        self.z3_generator     = Z3Generator()
-        self.z3_executor      = Z3Executor()
-        self.feedback_analyzer = FeedbackAnalyzer()
-        self.report_generator  = ReportGenerator(f"{output_dir}/reports")
+        self.code_analyzer      = CodeAnalyzer()
+        self.spec_extractor     = SpecificationExtractor()
+        self.z3_generator       = Z3Generator()
+        self.z3_executor        = Z3Executor()
+        self.bug_proof_generator = BugProofGenerator()
+        self.feedback_analyzer  = FeedbackAnalyzer()
+        self.report_generator   = ReportGenerator(f"{output_dir}/reports")
 
         self.code_analysis     = None
         self.specifications    = None
         self.z3_code           = None
         self.execution_results = None
+        self.bug_proofs        = None
         self.feedback          = None
 
         ensure_directory(f"{output_dir}/z3_code")
@@ -174,6 +177,16 @@ class FormalVerificationOrchestrator:
                 self._agent_done(4, "Z3Executor")
                 active_agent = None
 
+                # Agent 4.5 — Bug Proof Generation (runs for SAT/violation results)
+                self._emit("agent_start", {"agent": "4.5", "name": "BugProofGenerator"})
+                self.bug_proofs = self.bug_proof_generator.generate_proofs(
+                    self.execution_results,
+                    self.z3_code,
+                    self.specifications,
+                )
+                print(self.bug_proof_generator.get_summary())
+                self._emit("agent_complete", {"agent": "4.5", "name": "BugProofGenerator"})
+
                 # Agent 5 — Feedback Analysis
                 active_agent, active_agent_name = 5, "FeedbackAnalyzer"
                 self._agent_start(5, "FeedbackAnalyzer")
@@ -210,6 +223,7 @@ class FormalVerificationOrchestrator:
                 self.execution_results,
                 self.feedback,
                 self.target_name,
+                bug_proofs=self.bug_proofs,
             )
             print(f"   Report saved: {report_path}")
             db.save_report(self._run_id, self.target_name, "", report_path)
@@ -233,6 +247,7 @@ class FormalVerificationOrchestrator:
             "specifications":    self.specifications,
             "z3_code":           self.z3_code,
             "execution_results": self.execution_results,
+            "bug_proofs":        self.bug_proof_generator.get_proofs_as_dict() if self.bug_proofs else {},
             "feedback":          self.feedback,
             "report_path":       report_path if active_agent is None else None,
         }

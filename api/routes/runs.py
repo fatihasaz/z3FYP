@@ -10,13 +10,15 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from pydantic import BaseModel, Field
 
 import utils.supabase_client as db
 from api import state
+from api.auth import require_auth
 
-router = APIRouter(prefix="/api/runs", tags=["runs"])
+router = APIRouter(prefix="/api/runs", tags=["runs"],
+                   dependencies=[Depends(require_auth)])
 
 
 class RunRequest(BaseModel):
@@ -26,6 +28,7 @@ class RunRequest(BaseModel):
 
 
 @router.post("/", summary="Start a verification run")
+@router.post("", include_in_schema=False)
 async def start_run(body: RunRequest, background_tasks: BackgroundTasks):
     """
     Kick off the full verification pipeline for a target.
@@ -107,6 +110,7 @@ def _run_pipeline(run_id: str, target_id: str, tmp_path: str, output_dir: str,
 
 
 @router.get("/", summary="List all runs")
+@router.get("", include_in_schema=False)
 async def list_runs():
     client = db._get_client()
     if not client:
@@ -132,7 +136,7 @@ async def get_run(run_id: str):
             lambda: client.table("verification_runs").select("*").eq("id", run_id).execute()
         )
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Invalid run ID: {e}")
+        raise HTTPException(status_code=503, detail=f"Database temporarily unavailable: {e}")
     if not rows.data:
         raise HTTPException(status_code=404, detail="Run not found")
     return rows.data[0]

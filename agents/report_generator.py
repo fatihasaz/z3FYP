@@ -25,12 +25,13 @@ class ReportGenerator:
         self.output_dir = output_dir
         self.report_content = ""
     
-    def generate(self, 
+    def generate(self,
                  code_analysis: Dict[str, Any],
                  specifications: Dict[str, Any],
                  execution_results: Dict[str, Any],
                  feedback_analysis: Dict[str, Any],
-                 target_name: str) -> str:
+                 target_name: str,
+                 bug_proofs: Dict[str, Any] = None) -> str:
         """
         Generate comprehensive verification report
         
@@ -49,8 +50,8 @@ class ReportGenerator:
         
         # Build report
         self.report_content = self._build_report(
-            code_analysis, specifications, execution_results, 
-            feedback_analysis, target_name
+            code_analysis, specifications, execution_results,
+            feedback_analysis, target_name, bug_proofs or {}
         )
         
         # Save report
@@ -58,8 +59,9 @@ class ReportGenerator:
         
         return report_path
     
-    def _build_report(self, code_analysis: Dict, specs: Dict, 
-                      results: Dict, feedback: Dict, target: str) -> str:
+    def _build_report(self, code_analysis: Dict, specs: Dict,
+                      results: Dict, feedback: Dict, target: str,
+                      bug_proofs: Dict = None) -> str:
         """Build the complete report content"""
         sections = []
         
@@ -77,10 +79,14 @@ class ReportGenerator:
         
         # Verification Results Section
         sections.append(self._build_results_section(results))
-        
+
+        # Bug Proof Certificates (only if bugs were found)
+        if bug_proofs:
+            sections.append(self._build_proofs_section(bug_proofs))
+
         # Findings and Recommendations
         sections.append(self._build_findings_section(feedback))
-        
+
         # Appendix - Generated Z3 Code
         sections.append(self._build_appendix(results))
         
@@ -284,6 +290,56 @@ class ReportGenerator:
         
         return '\n'.join(counterexamples)
     
+    def _build_proofs_section(self, bug_proofs: Dict) -> str:
+        """Render formal existence proofs for every detected bug."""
+        severity_icon = {"critical": "🔴", "high": "🟠", "medium": "🟡", "low": "🟢"}
+        blocks = []
+
+        for name, proof in bug_proofs.items():
+            icon = severity_icon.get(proof.get("severity", "high"), "🟠")
+            witness_table = ""
+            witness = proof.get("witness", {})
+            if witness:
+                rows = "\n".join(
+                    f"| `{var}` | `{val}` |"
+                    for var, val in witness.items()
+                )
+                witness_table = f"""
+**Witness (Z3 Model):**
+
+| Variable | Value |
+|----------|-------|
+{rows}
+"""
+
+            raw_ce = proof.get("raw_counterexample", "").strip()
+            raw_block = f"\n```\n{raw_ce}\n```" if raw_ce else ""
+
+            blocks.append(f"""### {icon} `{name}`
+
+**Proof Type:** Constructive Existence Proof (Z3 SAT witness)
+**Severity:** {proof.get('severity', 'high').upper()}
+**Violated Property:** {proof.get('affected_property', name)}
+
+**Formal Statement:**
+
+> {proof.get('formal_statement', '_No formal statement generated._')}
+
+{witness_table}
+**Violation Trace:**
+
+{proof.get('violation_trace', '_No trace available._')}
+
+**Fix Hint:**
+
+> {proof.get('fix_hint', '_Review the violated property manually._')}
+
+**Raw Z3 Counterexample:**{raw_block}
+
+---""")
+
+        return "## 🧾 Bug Proof Certificates\n\n" + "\n\n".join(blocks)
+
     def _build_findings_section(self, feedback: Dict) -> str:
         """Build findings and recommendations section"""
         priority_issues = feedback.get('priority_issues', [])
